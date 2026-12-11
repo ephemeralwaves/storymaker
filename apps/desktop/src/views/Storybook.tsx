@@ -84,15 +84,45 @@ function inlineAfterDropCap(html: string, first: string): string {
   return html.replace(new RegExp(`^(?:\\s|<[^>]+>)*${escaped}`), (match) => match.slice(0, match.length - first.length));
 }
 
-function BlockView({ block, skin, index, onKeepWriting }: { block: StoryBlock; skin: ReaderSkin; index: number; onKeepWriting: () => void }) {
+function BlockView({
+  block,
+  skin,
+  index,
+  onKeepWriting,
+  onRename,
+}: {
+  block: StoryBlock;
+  skin: ReaderSkin;
+  index: number;
+  onKeepWriting: () => void;
+  onRename: (name: string, tagline: string) => void;
+}) {
   const style = { "--d": `${index * INK_STEP}ms` } as CSSProperties;
   if (block.kind === "title") {
     return (
       <div className="sb-center">
         <div className="sb-ink" style={{ "--d": "0ms" } as CSSProperties}><Emblem size={42} /></div>
-        <h2 className="sb-display sb-ink" style={{ "--d": `${INK_STEP}ms` } as CSSProperties}>{block.text}</h2>
+        <input
+          className="sb-display sb-ink sb-inline-edit"
+          style={{ "--d": `${INK_STEP}ms` } as CSSProperties}
+          aria-label="Story title"
+          placeholder="Untitled story"
+          value={block.text}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => onRename(event.target.value, block.tagline)}
+        />
         <div className="sb-ink" style={{ "--d": `${INK_STEP * 2}ms` } as CSSProperties}><Rule /></div>
-        {block.tagline ? <p className="sb-sub sb-ink" style={{ "--d": `${INK_STEP * 3}ms` } as CSSProperties}>{block.tagline}</p> : null}
+        <input
+          className="sb-sub sb-ink sb-inline-edit"
+          style={{ "--d": `${INK_STEP * 3}ms` } as CSSProperties}
+          aria-label="Tagline"
+          placeholder="Tagline"
+          value={block.tagline}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => onRename(block.text, event.target.value)}
+        />
         {block.era ? <p className="sb-num sb-ink" style={{ "--d": `${INK_STEP * 4}ms` } as CSSProperties}>{block.era}</p> : null}
       </div>
     );
@@ -318,7 +348,7 @@ export function StorybookView() {
     if (!stage) return;
     const fit = () => {
       const byWidth = (stage.clientWidth - 32) / DESIGN_WIDTH;
-      const byHeight = (window.innerHeight - 250) / DESIGN_HEIGHT;
+      const byHeight = Math.max(220, stage.clientHeight - 148) / DESIGN_HEIGHT;
       setScale(Math.max(0.42, Math.min(1, byWidth, byHeight)));
     };
     fit();
@@ -462,7 +492,14 @@ export function StorybookView() {
         <div className={alone ? "sb-page-inner sb-page-alone" : "sb-page-inner"}>
           {alone ? <div className="sb-frame" aria-hidden="true" /> : null}
           {(page ?? []).map((block, i) => (
-            <BlockView key={block.key} block={block} skin={readerSkin} index={i} onKeepWriting={keepWriting} />
+            <BlockView
+              key={block.key}
+              block={block}
+              skin={readerSkin}
+              index={i}
+              onKeepWriting={keepWriting}
+              onRename={(name, tagline) => story.renameProject(name, tagline)}
+            />
           ))}
         </div>
         <span className="sb-folio">{folio}</span>
@@ -523,7 +560,10 @@ export function StorybookView() {
 
             <div
               className="sb-cover"
-              onClick={openBook}
+              onClick={(event) => {
+                if ((event.target as HTMLElement).closest("input")) return;
+                openBook();
+              }}
               onAnimationEnd={(event) => {
                 if (event.target !== event.currentTarget) return;
                 setPhase((p) => (p === "opening" ? "open" : p === "closing" ? "closed" : p));
@@ -542,9 +582,26 @@ export function StorybookView() {
                     <span className="sb-jewel sapph r" />
                     <div className="sb-cover-title">
                       <span className="sb-cover-emblem"><Emblem size={46} /></span>
-                      <h2 className="sb-gold-text">{project.name || "Untitled story"}</h2>
+                      <input
+                        className="sb-cover-name"
+                        aria-label="Story title"
+                        placeholder="Untitled story"
+                        value={project.name}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => story.renameProject(event.target.value, project.tagline)}
+                      />
                       <span className="sb-cover-rule"><Rule /></span>
-                      {project.tagline ? <p className="sb-cover-by">{project.tagline}</p> : null}
+                      <input
+                        className="sb-cover-tag"
+                        aria-label="Tagline"
+                        placeholder="A line under the title"
+                        value={project.tagline}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => story.renameProject(project.name, event.target.value)}
+                      />
+                      <p className="sb-cover-edit-hint">Edit the title and the line under it here. Click the cover to open the book.</p>
                     </div>
                   </div>
                 </div>
@@ -576,7 +633,7 @@ export function StorybookView() {
             <button type="button" className="sb-open-btn" onClick={openBook} disabled={phase !== "closed"}>
               Open the book
             </button>
-            <p className="sb-hint">Press Enter, or click the cover.</p>
+            <p className="sb-hint">Press Enter, or click the cover. The title and tagline on the cover are the story's name and line.</p>
           </>
         ) : (
           <>

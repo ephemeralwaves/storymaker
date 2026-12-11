@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankProject, clearBook, libraryWasSaved, loadLibrary, readBook, writeBook, writeLibrary, type BookMeta } from "./library";
-import { normalizeProject } from "./normalize";
+import { listVisionBoards, normalizeProject } from "./normalize";
 import { createSeed } from "../seed";
 import { saveTrack } from "./tracks";
 import { markVaultReady, readLinkedProject, setVaultBook, writeLinkedProject } from "./vaultFolder";
@@ -17,6 +17,7 @@ import type {
   ThreadEvent,
   TrashedScene,
   ViewId,
+  VisionBoard,
   VisionCard,
   VisionEdge,
 } from "../types";
@@ -76,11 +77,17 @@ interface StoryApi {
   addVisionEdge: (fromId: string, toId: string) => void;
   updateVisionEdge: (edge: VisionEdge) => void;
   deleteVisionEdge: (id: string) => void;
+  selectVisionBoard: (id: string) => void;
+  addVisionBoard: () => void;
+  renameVisionBoard: (id: string, name: string) => void;
+  deleteVisionBoard: (id: string) => void;
   saveScene: (scene: Scene, opts?: { checkpoint?: boolean; skipHistory?: boolean }) => void;
   undoSceneBody: () => void;
   sceneUndoDepth: number;
   addChapter: () => void;
   addScene: (chapterId: string) => void;
+  moveChapter: (id: string, delta: -1 | 1) => void;
+  moveScene: (id: string, delta: -1 | 1) => void;
   setAsideScene: (id: string) => void;
   recoverScene: (id: string) => void;
   discardTrashedScene: (id: string) => void;
@@ -96,6 +103,21 @@ interface StoryApi {
 }
 
 const StoryContext = createContext<StoryApi | null>(null);
+
+function commitBoards(project: Project, boards: VisionBoard[], activeId: string): Project {
+  const active = boards.find((board) => board.id === activeId) ?? boards[0];
+  return { ...project, visionBoards: boards, activeVisionId: active.id, vision: active };
+}
+
+function mapActiveBoard(project: Project, recipe: (board: VisionBoard) => VisionBoard): Project {
+  const boards = listVisionBoards(project);
+  const activeId = boards.some((board) => board.id === project.activeVisionId) ? project.activeVisionId : boards[0].id;
+  return commitBoards(
+    project,
+    boards.map((board) => (board.id === activeId ? recipe(board) : board)),
+    activeId,
+  );
+}
 
 const MAX_SCENE_REVISIONS = 10;
 const SCENE_EDIT_BURST_MS = 2000;
@@ -400,6 +422,8 @@ export function StoryProvider({ children }: { children: ReactNode }) {
         day: project.calendar.now.day,
         year: project.calendar.now.year,
         characterIds: [],
+        loreIds: [],
+        image: "",
         ...partial,
       };
       setSelectedEventId(event.id);
@@ -454,59 +478,86 @@ export function StoryProvider({ children }: { children: ReactNode }) {
         return { ...current, months, calendar, events };
       }),
     addVisionCard: (card) =>
-      patchProject((current) => ({
-        ...current,
-        vision: { ...current.vision, cards: [...current.vision.cards, { ...card, id: uid("card") }] },
-      })),
+      patchProject((current) =>
+        mapActiveBoard(current, (board) => ({ ...board, cards: [...board.cards, { ...card, id: uid("card") }] })),
+      ),
     moveVisionCard: (id, x, y) =>
-      patchProject((current) => ({
-        ...current,
-        vision: {
-          ...current.vision,
-          cards: current.vision.cards.map((card) => (card.id === id ? { ...card, x, y } : card)),
-        },
-      })),
+      patchProject((current) =>
+        mapActiveBoard(current, (board) => ({
+          ...board,
+          cards: board.cards.map((card) => (card.id === id ? { ...card, x, y } : card)),
+        })),
+      ),
     updateVisionCard: (id, patch) =>
-      patchProject((current) => ({
-        ...current,
-        vision: {
-          ...current.vision,
-          cards: current.vision.cards.map((card) => (card.id === id ? { ...card, ...patch, id: card.id } : card)),
-        },
-      })),
+      patchProject((current) =>
+        mapActiveBoard(current, (board) => ({
+          ...board,
+          cards: board.cards.map((card) => (card.id === id ? { ...card, ...patch, id: card.id } : card)),
+        })),
+      ),
     deleteVisionCard: (id) =>
       patchProject((current) => {
-        const card = current.vision.cards.find((item) => item.id === id);
+        const card = listVisionBoards(current)
+          .find((board) => board.id === (current.activeVisionId || board.id))
+          ?.cards.find((item) => item.id === id);
         const stored = card ? trackId(card.media) : null;
         if (stored) void deleteTrack(stored);
-        return {
-          ...current,
-          vision: {
-            cards: current.vision.cards.filter((item) => item.id !== id),
-            edges: current.vision.edges.filter((edge) => edge.fromId !== id && edge.toId !== id),
-          },
-        };
+        return mapActiveBoard(current, (board) => ({
+          ...board,
+          cards: board.cards.filter((item) => item.id !== id),
+          edges: board.edges.filter((edge) => edge.fromId !== id && edge.toId !== id),
+        }));
       }),
     addVisionEdge: (fromId, toId) =>
       patchProject((current) => {
         if (fromId === toId) return current;
-        if (current.vision.edges.some((edge) => edge.fromId === fromId && edge.toId === toId)) return current;
+        const board = listVisionBoards(current).find((item) => item.id === current.activeVisionId) ?? listVisionBoards(current)[0];
+        if (board?.edges.some((edge) => edge.fromId === fromId && edge.toId === toId)) return current;
         const edge: VisionEdge = { id: uid("link"), fromId, toId, label: "" };
-        return { ...current, vision: { ...current.vision, edges: [...current.vision.edges, edge] } };
+        return mapActiveBoard(current, (active) => ({ ...active, edges: [...active.edges, edge] }));
       }),
     updateVisionEdge: (edge) =>
-      patchProject((current) => ({
-        ...current,
-        vision: {
-          ...current.vision,
-          edges: current.vision.edges.map((item) => (item.id === edge.id ? edge : item)),
-        },
-      })),
+      patchProject((current) =>
+        mapActiveBoard(current, (board) => ({
+          ...board,
+          edges: board.edges.map((item) => (item.id === edge.id ? edge : item)),
+        })),
+      ),
     deleteVisionEdge: (id) =>
-      patchProject((current) => ({
-        ...current,
-        vision: { ...current.vision, edges: current.vision.edges.filter((edge) => edge.id !== id) },
-      })),
+      patchProject((current) =>
+        mapActiveBoard(current, (board) => ({ ...board, edges: board.edges.filter((edge) => edge.id !== id) })),
+      ),
+    selectVisionBoard: (id) =>
+      patchProject((current) => {
+        const boards = listVisionBoards(current);
+        if (!boards.some((board) => board.id === id)) return current;
+        return commitBoards(current, boards, id);
+      }),
+    addVisionBoard: () =>
+      patchProject((current) => {
+        const boards = listVisionBoards(current);
+        const board: VisionBoard = { id: uid("board"), name: `Board ${boards.length + 1}`, cards: [], edges: [] };
+        return commitBoards(current, [...boards, board], board.id);
+      }),
+    renameVisionBoard: (id, name) =>
+      patchProject((current) => {
+        const boards = listVisionBoards(current).map((board) => (board.id === id ? { ...board, name } : board));
+        return commitBoards(current, boards, current.activeVisionId);
+      }),
+    deleteVisionBoard: (id) =>
+      patchProject((current) => {
+        const boards = listVisionBoards(current);
+        if (boards.length <= 1) return current;
+        const removed = boards.find((board) => board.id === id);
+        if (!removed) return current;
+        for (const card of removed.cards) {
+          const stored = trackId(card.media);
+          if (stored) void deleteTrack(stored);
+        }
+        const next = boards.filter((board) => board.id !== id);
+        const activeId = current.activeVisionId === id ? next[0].id : current.activeVisionId;
+        return commitBoards(current, next, activeId);
+      }),
     deleteEvent: (id) =>
       patchProject((current) => ({ ...current, events: current.events.filter((item) => item.id !== id) })),
     saveScene: (scene, opts) => {
@@ -573,6 +624,32 @@ export function StoryProvider({ children }: { children: ReactNode }) {
       setView("hearth");
       patchProject((current) => ({ ...current, scenes: [...current.scenes, scene] }));
     },
+    moveChapter: (id, delta) =>
+      patchProject((current) => {
+        const chapters = [...current.chapters].sort((a, b) => a.order - b.order);
+        const index = chapters.findIndex((chapter) => chapter.id === id);
+        const target = index + delta;
+        if (index < 0 || target < 0 || target >= chapters.length) return current;
+        const next = [...chapters];
+        [next[index], next[target]] = [next[target], next[index]];
+        return { ...current, chapters: next.map((chapter, order) => ({ ...chapter, order })) };
+      }),
+    moveScene: (id, delta) =>
+      patchProject((current) => {
+        const scene = current.scenes.find((item) => item.id === id);
+        if (!scene) return current;
+        const siblings = current.scenes.filter((item) => item.chapterId === scene.chapterId).sort((a, b) => a.order - b.order);
+        const index = siblings.findIndex((item) => item.id === id);
+        const target = index + delta;
+        if (index < 0 || target < 0 || target >= siblings.length) return current;
+        const next = [...siblings];
+        [next[index], next[target]] = [next[target], next[index]];
+        const order = new Map(next.map((item, place) => [item.id, place]));
+        return {
+          ...current,
+          scenes: current.scenes.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)),
+        };
+      }),
     setAsideScene: (id) => {
       clearSceneHistory(id);
       const remaining = projectRef.current.scenes.filter((item) => item.id !== id);

@@ -175,6 +175,8 @@ export function createSeed(): Project {
         day: 12,
         year: 418,
         characterIds: ["mira", "sera"],
+        loreIds: ["tin"],
+        image: "",
       },
       {
         id: "e2",
@@ -184,6 +186,8 @@ export function createSeed(): Project {
         day: 14,
         year: 418,
         characterIds: ["mira", "bram"],
+        loreIds: ["ledger"],
+        image: "",
       },
       {
         id: "e3",
@@ -193,6 +197,8 @@ export function createSeed(): Project {
         day: 3,
         year: 418,
         characterIds: ["pio", "mira"],
+        loreIds: [],
+        image: "",
       },
     ],
     chapters: [
@@ -224,6 +230,8 @@ export function createSeed(): Project {
       },
     ],
     vision: {
+      id: "board",
+      name: "Board",
       cards: [
         { id: "v-mira", kind: "person", refId: "mira", x: 60, y: 70, note: "The person the board keeps circling back to.", media: "" },
         { id: "v-pier", kind: "lore", refId: "pier", x: 360, y: 60, note: "Where the lamp sits.", media: "" },
@@ -234,6 +242,8 @@ export function createSeed(): Project {
         { id: "ve2", fromId: "v-scene", toId: "v-mira", label: "opens on" },
       ],
     },
+    visionBoards: [],
+    activeVisionId: "board",
     comfort: {
       theme: "hearth",
       fontScale: 1,

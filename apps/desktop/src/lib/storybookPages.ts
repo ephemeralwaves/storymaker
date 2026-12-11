@@ -202,7 +202,7 @@ export function buildStoryBlocks(project: Project, skin: ReaderSkin): StoryBlock
   blocks.push({
     key: "title-page",
     kind: "title",
-    text: project.name || "Untitled story",
+    text: project.name,
     tagline: project.tagline ?? "",
     era: storyNowLabel(project),
     chapterTitle: "Title page",

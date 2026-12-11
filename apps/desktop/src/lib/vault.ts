@@ -1,6 +1,6 @@
 import { renderNote, splitFrontmatter, wikiTarget, yamlList, yamlNumber, yamlString, type Yaml } from "./markdown";
 import { legacyCalendar, reckonProject } from "./calendar";
-import { normalizeProject } from "./normalize";
+import { listVisionBoards, normalizeProject } from "./normalize";
 import {
   DEFAULT_BOND_KINDS,
   ROLES,
@@ -140,6 +140,7 @@ export function projectToVault(project: Project, audio: Map<string, AudioBits> =
     const path = uniquePath(used, `Threads/${fileName(event.title)}.md`);
     pagePath.set(`thread:${event.id}`, path);
     const month = project.months[event.monthIndex]?.name ?? "";
+    const image = event.image ? embedImage(files, used, event.title, event.image) : "";
     addText(
       path,
       renderNote(
@@ -152,9 +153,10 @@ export function projectToVault(project: Project, audio: Map<string, AudioBits> =
           date: event.undated ? "" : reckonProject(project).formatDate({ year: event.year, monthIndex: event.monthIndex, day: event.day }),
           ...(event.undated ? { undated: true } : {}),
           characters: event.characterIds.map((id) => wiki(nameOf(project, "person", id))),
+          lore: (event.loreIds ?? []).map((id) => wiki(nameOf(project, "lore", id))),
           tags: ["thread"],
         },
-        event.summary,
+        [image, event.summary].filter(Boolean).join("\n\n"),
       ),
     );
   }
@@ -201,7 +203,13 @@ export function projectToVault(project: Project, audio: Map<string, AudioBits> =
     ),
   );
 
-  addText("Vision.canvas", JSON.stringify(canvasFrom(project, pagePath, files, used, audio), null, 2));
+  const boards = listVisionBoards(project);
+  const boardFiles: { id: string; name: string; file: string }[] = [];
+  boards.forEach((board, index) => {
+    const path = index === 0 ? "Vision.canvas" : uniquePath(used, `Vision/${fileName(board.name)}.canvas`);
+    boardFiles.push({ id: board.id, name: board.name, file: path });
+    addText(path, JSON.stringify(canvasFrom(board, pagePath, files, used, audio), null, 2));
+  });
   addText(
     ".storymaker/comfort.json",
     JSON.stringify(
@@ -212,6 +220,8 @@ export function projectToVault(project: Project, audio: Map<string, AudioBits> =
         lastWriteDay: project.lastWriteDay,
         lampLit: project.lampLit,
         trash: project.trash ?? [],
+        visionBoards: boardFiles,
+        activeVisionId: project.activeVisionId || boards[0]?.id || "",
       },
       null,
       2,
@@ -317,7 +327,7 @@ export function vaultToProject(files: VaultFile[], base: Project): { project: Pr
     if (kind === "thread" && path.startsWith("Threads/")) {
       if (!seen.thread && !full) next.events = [];
       seen.thread = true;
-      const event = threadFrom(path, data, body);
+      const event = threadFrom(path, data, body, byPath);
       monthNames.set(event.event.id, event.monthName);
       next.events.push(event.event);
       continue;
@@ -343,10 +353,11 @@ export function vaultToProject(files: VaultFile[], base: Project): { project: Pr
   }
   linkNames(next);
 
-  const canvas = byPath.get("Vision.canvas");
-  if (canvas?.text) {
-    const built = visionFrom(canvas.text, next, byPath, tracks);
-    if (built) next.vision = built;
+  const loadedBoards = loadVisionBoards(byPath, next, tracks);
+  if (loadedBoards.boards.length) {
+    next.visionBoards = loadedBoards.boards;
+    next.activeVisionId = loadedBoards.activeId;
+    next.vision = loadedBoards.boards.find((board) => board.id === loadedBoards.activeId) ?? loadedBoards.boards[0];
   }
 
   const comfortFile = byPath.get(".storymaker/comfort.json");
@@ -372,7 +383,7 @@ export function vaultFilesFromBytes(entries: { path: string; bytes: Uint8Array }
 export function hoistVaultRoot(files: VaultFile[]): VaultFile[] {
   const paths = files.map((file) => normalizePath(file.path));
   const tops = new Set(paths.filter(Boolean).map((path) => path.split("/")[0]));
-  const known = new Set(["People", "Lore", "Scenes", "Threads", "Mood", "attachments", ".storymaker", "Story.md", "Bonds.md", "Calendar.md", "Vision.canvas"]);
+  const known = new Set(["People", "Lore", "Scenes", "Threads", "Mood", "Vision", "attachments", ".storymaker", "Story.md", "Bonds.md", "Calendar.md", "Vision.canvas"]);
   if (tops.size === 1) {
     const top = [...tops][0];
     if (!known.has(top)) {
@@ -445,18 +456,20 @@ function sceneFrom(path: string, data: Record<string, Yaml>, body: string): { sc
   };
 }
 
-function threadFrom(path: string, data: Record<string, Yaml>, body: string): { event: ThreadEvent; monthName: string } {
+function threadFrom(path: string, data: Record<string, Yaml>, body: string, files: Map<string, VaultFile>): { event: ThreadEvent; monthName: string } {
   return {
     monthName: yamlString(data.month),
     event: {
       id: yamlString(data.id, slug(leaf(path)) || uid("event")),
       title: leaf(path),
-      summary: body.trim(),
+      summary: stripEmbed(body).trim(),
       monthIndex: 0,
       day: yamlNumber(data.day, 1),
       year: yamlNumber(data.year, 1),
       undated: data.undated === true || data.undated === "true" ? true : undefined,
       characterIds: yamlList(data.characters),
+      loreIds: yamlList(data.lore),
+      image: readEmbed(body, files) ?? "",
     },
   };
 }
@@ -471,6 +484,7 @@ function linkNames(project: Project): void {
   }
   for (const event of project.events) {
     event.characterIds = event.characterIds.map((token) => resolve(token, people)).filter((id) => peopleHas(project, id));
+    event.loreIds = (event.loreIds ?? []).map((token) => resolve(token, lore)).filter((id) => project.lore.some((entry) => entry.id === id));
   }
   for (const bond of project.relationships) {
     bond.fromId = resolve(bond.fromId, people);
@@ -542,7 +556,7 @@ function bondsFrom(body: string, people: Character[]): { kinds: BondKind[]; rela
   return { kinds, relationships };
 }
 
-function visionFrom(text: string, project: Project, files: Map<string, VaultFile>, tracks: ImportedTrack[]): VisionBoard | null {
+function visionFrom(text: string, project: Project, files: Map<string, VaultFile>, tracks: ImportedTrack[]): Pick<VisionBoard, "cards" | "edges"> | null {
   let canvas: { nodes?: CanvasNode[]; edges?: CanvasEdge[] };
   try {
     canvas = JSON.parse(text) as { nodes?: CanvasNode[]; edges?: CanvasEdge[] };
@@ -590,14 +604,60 @@ function visionFrom(text: string, project: Project, files: Map<string, VaultFile
   return { cards, edges };
 }
 
-function canvasFrom(
+function loadVisionBoards(
+  byPath: Map<string, VaultFile>,
   project: Project,
+  tracks: ImportedTrack[],
+): { boards: VisionBoard[]; activeId: string } {
+  let manifest: { id?: string; name?: string; file?: string }[] = [];
+  let activeId = "";
+  const comfort = byPath.get(".storymaker/comfort.json");
+  if (comfort?.text) {
+    try {
+      const parsed = JSON.parse(comfort.text) as { visionBoards?: { id?: string; name?: string; file?: string }[]; activeVisionId?: string };
+      if (Array.isArray(parsed.visionBoards)) manifest = parsed.visionBoards;
+      if (typeof parsed.activeVisionId === "string") activeId = parsed.activeVisionId;
+    } catch {
+      manifest = [];
+    }
+  }
+  const canvasPaths = [...byPath.keys()].filter((path) => path === "Vision.canvas" || (path.startsWith("Vision/") && path.endsWith(".canvas")));
+  const usedFiles = new Set<string>();
+  const boards: VisionBoard[] = [];
+  manifest.forEach((entry, index) => {
+    const filePath = entry.file || "";
+    if (!filePath) return;
+    usedFiles.add(filePath);
+    const built = byPath.get(filePath)?.text ? visionFrom(byPath.get(filePath)?.text || "", project, byPath, tracks) : { cards: [], edges: [] };
+    if (!built) return;
+    boards.push({
+      id: entry.id?.trim() || (index === 0 ? "board" : `board-${index}`),
+      name: entry.name?.trim() || (index === 0 ? "Board" : `Board ${index + 1}`),
+      cards: built.cards,
+      edges: built.edges,
+    });
+  });
+  canvasPaths.forEach((path, index) => {
+    if (usedFiles.has(path)) return;
+    const text = byPath.get(path)?.text;
+    if (!text) return;
+    const built = visionFrom(text, project, byPath, tracks);
+    if (!built) return;
+    const name = path === "Vision.canvas" ? "Board" : (path.split("/").pop() ?? "Board").replace(/\.canvas$/i, "");
+    boards.push({ id: slug(path) || `board-${index}`, name, cards: built.cards, edges: built.edges });
+  });
+  const active = boards.some((board) => board.id === activeId) ? activeId : boards[0]?.id ?? "";
+  return { boards, activeId: active };
+}
+
+function canvasFrom(
+  board: VisionBoard,
   pagePath: Map<string, string>,
   files: VaultFile[],
   used: Set<string>,
   audio: Map<string, AudioBits>,
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
-  const nodes: CanvasNode[] = project.vision.cards.map((card) => {
+  const nodes: CanvasNode[] = board.cards.map((card) => {
     const linked = pagePath.get(`${card.kind}:${card.refId}`);
     if (linked && card.kind !== "note" && card.kind !== "photo" && card.kind !== "music") {
       return fileNode(card, linked);
@@ -626,7 +686,7 @@ function canvasFrom(
       height: 120,
     };
   });
-  const edges: CanvasEdge[] = project.vision.edges.map((edge) => ({
+  const edges: CanvasEdge[] = board.edges.map((edge) => ({
     id: edge.id,
     fromNode: edge.fromId,
     fromSide: "right",

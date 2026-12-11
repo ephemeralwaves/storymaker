@@ -78,7 +78,12 @@ function formatEventLine(project: Project, event: Project["events"][number]): st
     .map((id) => project.characters.find((character) => character.id === id)?.name)
     .filter(Boolean)
     .join(", ");
-  return `- ${event.title} (${eventDateLabel(project, event, "long")})${people ? ` — ${people}` : ""}: ${event.summary}`;
+  const lore = (event.loreIds ?? [])
+    .map((id) => project.lore.find((entry) => entry.id === id)?.title)
+    .filter(Boolean)
+    .join(", ");
+  const who = [people ? people : "", lore ? `lore: ${lore}` : ""].filter(Boolean).join("; ");
+  return `- ${event.title} (${eventDateLabel(project, event, "long")})${who ? ` — ${who}` : ""}: ${event.summary}`;
 }
 
 function buildFullNovelPacket(project: Project): string {

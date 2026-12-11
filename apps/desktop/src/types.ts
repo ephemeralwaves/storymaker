@@ -69,6 +69,8 @@ export interface ThreadEvent {
   /** True while the thread waits in the Calendar's "Not on the calendar yet" list. */
   undated?: boolean;
   characterIds: string[];
+  loreIds: string[];
+  image: string;
 }
 
 export interface Chapter {
@@ -199,6 +201,8 @@ export interface VisionEdge {
 }
 
 export interface VisionBoard {
+  id: string;
+  name: string;
   cards: VisionCard[];
   edges: VisionEdge[];
 }
@@ -218,7 +222,11 @@ export interface Project {
   chapters: Chapter[];
   scenes: Scene[];
   trash: TrashedScene[];
+  /** The board currently open in Vision. */
   vision: VisionBoard;
+  /** Every board in the story, including the open one. */
+  visionBoards: VisionBoard[];
+  activeVisionId: string;
   comfort: Comfort;
   wordsByDay: Record<string, number>;
   streak: number;

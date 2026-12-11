@@ -1,6 +1,6 @@
 import { openDb } from "./idb";
 import { readBook, type BookMeta } from "./library";
-import { normalizeProject } from "./normalize";
+import { allVisionCards, normalizeProject } from "./normalize";
 import { loadTrack, saveTrack, trackId } from "./tracks";
 import { downloadBlob } from "./util";
 import { hoistVaultRoot, projectToVault, vaultFilesFromBytes, vaultToProject, type ImportedTrack, type VaultFile } from "./vault";
@@ -338,7 +338,7 @@ export async function downloadShelfZip(args: {
       bytes: encoder.encode(JSON.stringify(project, null, 2)),
     });
     const seenTracks = new Set<string>();
-    for (const card of project.vision.cards) {
+    for (const card of allVisionCards(project)) {
       const id = trackId(card.media);
       if (!id || seenTracks.has(id)) continue;
       seenTracks.add(id);
@@ -483,7 +483,7 @@ async function restoreShelfTracks(
   }
 
   // Older shelf zips only kept audio inside vault/attachments; rebuild those track ids from the canvas.
-  const needed = project.vision.cards
+  const needed = allVisionCards(project)
     .map((card) => trackId(card.media))
     .filter((id): id is string => Boolean(id));
   if (!needed.length) return;
@@ -494,16 +494,22 @@ async function restoreShelfTracks(
     vaultFiles.push(...vaultFilesFromBytes([{ path: path.slice(vaultPrefix.length), bytes: entry.bytes }]));
   }
   if (!vaultFiles.length) return;
-  const canvas = vaultFiles.find((file) => file.path.replace(/\\/g, "/") === "Vision.canvas");
-  if (!canvas?.text) return;
+  const canvases = vaultFiles.filter((file) => {
+    const path = file.path.replace(/\\/g, "/");
+    return path === "Vision.canvas" || (path.startsWith("Vision/") && path.endsWith(".canvas"));
+  });
+  if (!canvases.length) return;
   try {
-    const parsed = JSON.parse(canvas.text) as { nodes?: { id?: string; file?: string }[] };
     const fileByCard = new Map<string, string>();
-    for (const node of parsed.nodes ?? []) {
-      if (node.id && node.file) fileByCard.set(node.id, node.file.replace(/\\/g, "/"));
+    for (const canvas of canvases) {
+      if (!canvas.text) continue;
+      const parsed = JSON.parse(canvas.text) as { nodes?: { id?: string; file?: string }[] };
+      for (const node of parsed.nodes ?? []) {
+        if (node.id && node.file) fileByCard.set(node.id, node.file.replace(/\\/g, "/"));
+      }
     }
     const vaultByPath = new Map(vaultFiles.map((file) => [file.path.replace(/\\/g, "/"), file]));
-    for (const card of project.vision.cards) {
+    for (const card of allVisionCards(project)) {
       const id = trackId(card.media);
       if (!id) continue;
       const filePath = fileByCard.get(card.id);
@@ -563,7 +569,7 @@ export async function filesFromDirectoryInput(list: Iterable<File>): Promise<Vau
 
 async function filesFor(project: Project): Promise<VaultFile[]> {
   const audio = new Map<string, { bytes: Uint8Array; mime: string }>();
-  for (const card of project.vision.cards) {
+  for (const card of allVisionCards(project)) {
     const id = trackId(card.media);
     if (!id || audio.has(id)) continue;
     const blob = await loadTrack(id);

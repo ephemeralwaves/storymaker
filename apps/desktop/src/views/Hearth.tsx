@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DeskCompanion } from "../components/DeskCompanion";
 import { ManuscriptEditor } from "../components/ManuscriptEditor";
-import { Field } from "../components/ui";
+import { Field, GlanceFilter, glanceHit, linkSummary } from "../components/ui";
 import { countWords } from "../lib/util";
 import { useStory } from "../lib/store";
 import { SCENE_STATUSES, type ManuscriptFont, type Scene } from "../types";
@@ -14,6 +14,8 @@ export function HearthView() {
   const fontFamily = manuscriptFont === "sans" ? "var(--sans)" : manuscriptFont === "clear" ? "var(--clear)" : "var(--serif)";
   const trash = story.project.trash ?? [];
   const [trashOpen, setTrashOpen] = useState(false);
+  const [glance, setGlance] = useState("");
+  const chapters = story.project.chapters.slice().sort((a, b) => a.order - b.order);
 
   const update = (patch: Partial<Scene>) => {
     if (!scene) return;
@@ -26,34 +28,73 @@ export function HearthView() {
         <button className="btn full" onClick={story.addChapter}>
           Add chapter
         </button>
-        {story.project.chapters
-          .slice()
-          .sort((a, b) => a.order - b.order)
-          .map((chapter) => (
+        <GlanceFilter
+          noun="scenes"
+          characters={story.project.characters}
+          lore={story.project.lore}
+          value={glance}
+          onChange={setGlance}
+        />
+        {chapters.map((chapter, index) => {
+          const scenes = story.project.scenes.filter((item) => item.chapterId === chapter.id).sort((a, b) => a.order - b.order);
+          return (
             <div key={chapter.id} className="group">
-              <div className="row spread">
+              <div className="binder-head">
                 <p className="eyebrow">{chapter.title}</p>
-                <button className="text-btn" onClick={() => story.addScene(chapter.id)}>
-                  + scene
-                </button>
-              </div>
-              {story.project.scenes
-                .filter((item) => item.chapterId === chapter.id)
-                .sort((a, b) => a.order - b.order)
-                .map((item) => (
-                  <button
-                    key={item.id}
-                    className={item.id === scene?.id ? "list-item on" : "list-item"}
-                    onClick={() => story.selectScene(item.id)}
-                  >
-                    <strong>{item.title}</strong>
-                    <span>
-                      {item.status} · {countWords(item.body)} words
-                    </span>
+                <div className="nudge row">
+                  <button type="button" aria-label={`Move ${chapter.title} earlier`} disabled={index === 0} onClick={() => story.moveChapter(chapter.id, -1)}>
+                    ↑
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    aria-label={`Move ${chapter.title} later`}
+                    disabled={index === chapters.length - 1}
+                    onClick={() => story.moveChapter(chapter.id, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button type="button" className="text-btn" onClick={() => story.addScene(chapter.id)}>
+                    + scene
+                  </button>
+                </div>
+              </div>
+              {scenes.map((item, sceneIndex) => {
+                const hit = glanceHit(glance, item.characterIds, item.loreIds);
+                const names = linkSummary([
+                  ...item.characterIds.map((id) => story.project.characters.find((character) => character.id === id)?.name || ""),
+                  ...item.loreIds.map((id) => story.project.lore.find((entry) => entry.id === id)?.title || ""),
+                ]);
+                return (
+                  <div key={item.id} className={["list-row", glance && hit ? "glance-hit" : "", glance && !hit ? "glance-miss" : ""].filter(Boolean).join(" ")}>
+                    <button
+                      className={item.id === scene?.id ? "list-item on" : "list-item"}
+                      onClick={() => story.selectScene(item.id)}
+                    >
+                      <strong>{item.title}</strong>
+                      <span>
+                        {item.status} · {countWords(item.body)} words
+                      </span>
+                      <span className="list-links">{names}</span>
+                    </button>
+                    <div className="nudge">
+                      <button type="button" aria-label={`Move ${item.title} up`} disabled={sceneIndex === 0} onClick={() => story.moveScene(item.id, -1)}>
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move ${item.title} down`}
+                        disabled={sceneIndex === scenes.length - 1}
+                        onClick={() => story.moveScene(item.id, 1)}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          );
+        })}
         <div className={trashOpen ? "hearth-trash open" : "hearth-trash"}>
           <div className="row spread hearth-trash-head">
             <button
@@ -190,14 +231,16 @@ export function HearthView() {
           <DeskCompanion scene={scene} />
           <aside className="context">
           <h3>On the desk</h3>
-          <Field label="People in the scene">
+          <Field label="People in the scene" hint="Who is on stage in this scene. The list is for you, and Lumen can read it when you ask for help.">
             <div className="chip-row">
               {story.project.characters.map((character) => {
                 const on = scene.characterIds.includes(character.id);
                 return (
                   <button
                     key={character.id}
-                    className={on ? "chip on" : "chip"}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? "chip pick on" : "chip pick"}
                     onClick={() =>
                       update({
                         characterIds: on
@@ -212,14 +255,19 @@ export function HearthView() {
               })}
             </div>
           </Field>
-          <Field label="Lore within reach">
+          <Field
+            label="Lore within reach"
+            hint="Within reach means these notes belong to this scene and stay beside it while you write. Lumen can use them when you ask."
+          >
             <div className="chip-row">
               {story.project.lore.map((entry) => {
                 const on = scene.loreIds.includes(entry.id);
                 return (
                   <button
                     key={entry.id}
-                    className={on ? "chip on" : "chip"}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? "chip pick on" : "chip pick"}
                     onClick={() =>
                       update({
                         loreIds: on ? scene.loreIds.filter((id) => id !== entry.id) : [...scene.loreIds, entry.id],

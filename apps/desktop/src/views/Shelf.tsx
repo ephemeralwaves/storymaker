@@ -16,12 +16,17 @@ function spineFont(title: string, width: number, height: number): number {
   return size;
 }
 
-function ShelfLantern() {
+function ShelfLantern({ lit }: { lit: boolean }) {
   return (
-    <svg className="shelf-lantern" viewBox="0 0 46 74" aria-hidden="true">
+    <svg
+      className={lit ? "shelf-lantern" : "shelf-lantern out"}
+      viewBox="0 0 46 74"
+      role="img"
+      aria-label={lit ? "The shelf lantern is glowing because a writing session is open." : "The shelf lantern is dark. It glows while a writing session is open. It is not a switch."}
+    >
       <path d="M23 4v6M15 10h16l-2 6H17z" fill="none" stroke="currentColor" strokeWidth="2" />
       <rect x="13" y="16" width="20" height="34" rx="4" fill="rgba(230,189,106,.18)" stroke="currentColor" strokeWidth="2" />
-      <path d="M23 26c3 4 5 6 5 9a5 5 0 0 1-10 0c0-3 2-5 5-9z" fill="#fbe6a8" />
+      <path className="shelf-flame" d="M23 26c3 4 5 6 5 9a5 5 0 0 1-10 0c0-3 2-5 5-9z" fill="#fbe6a8" />
       <path d="M10 50h26l-3 8H13z" fill="currentColor" />
       <path d="M6 70h34" stroke="currentColor" strokeWidth="3" />
       <path d="M17 58v12M29 58v12" stroke="currentColor" strokeWidth="2" />
@@ -50,7 +55,7 @@ export function ShelfView() {
       <div className="bookcase">
         {rows.map((row, rowIndex) => (
           <div key={rowIndex} className="shelf-plank">
-            {rowIndex === 0 ? <ShelfLantern /> : null}
+            {rowIndex === 0 ? <ShelfLantern lit={story.project.lampLit} /> : null}
             {row.map((book) => (
               <div
                 key={book.id}

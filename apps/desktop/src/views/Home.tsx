@@ -1,9 +1,10 @@
-import { useMemo, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { reckonProject } from "../lib/calendar";
 import { leatherFor } from "../lib/leather";
 import { smartQuotes } from "../lib/storybookPages";
 import { useStory } from "../lib/store";
 import { countWords, todayKey } from "../lib/util";
+import { Lightbox } from "../components/ui";
 import { AMBIENCES, type Character, type LoreEntry, type Project, type Scene } from "../types";
 import { ShelfView } from "./Shelf";
 
@@ -76,7 +77,7 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 function LoreArt({ entry, index }: { entry: LoreEntry; index: number }) {
-  if (entry.image) return <img src={entry.image} alt="" />;
+  if (entry.image) return <img src={entry.image} alt="" title="See this picture large" />;
   const tint = leatherFor(index * 3 + entry.category.length);
   return (
     <svg viewBox="0 0 160 58" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -91,6 +92,7 @@ function LoreArt({ entry, index }: { entry: LoreEntry; index: number }) {
 export function HomeView() {
   const story = useStory();
   const { project } = story;
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
 
   const scene = sceneToContinue(project, story.selectedSceneId);
   const chapter = scene ? project.chapters.find((item) => item.id === scene.chapterId) : undefined;
@@ -167,7 +169,7 @@ export function HomeView() {
         <div className="home-card-head">
           <div>
             <h3>Your shelf</h3>
-            <p className="muted">Each book is its own story, kept on this computer.</p>
+            <p className="muted">Each book is its own story, kept on this computer. The lantern glows during a writing session. It is not a switch. Light the lamp under the StoryMaker mark.</p>
           </div>
           <div className="chip-row home-promise" aria-label="Privacy">
             <span className="chip">Offline</span>
@@ -203,6 +205,7 @@ export function HomeView() {
                   <i className={project.lampLit ? "flame on" : "flame"} /> {project.lampLit ? "Rest the lamp" : "Light the lamp"}
                 </button>
               </div>
+              <p className="hint">Lighting the lamp starts a writing session and counts the words until you rest it. It does not turn the room lights on or off.</p>
             </div>
             {scene ? <GoalRing words={sceneWords} goal={scene.goal} /> : null}
           </section>
@@ -249,9 +252,19 @@ export function HomeView() {
             {people.length ? (
               <div className="home-people">
                 {people.map(({ character, index, mentions, bonds }) => (
-                  <button key={character.id} className="home-person" onClick={() => openCharacter(character.id)}>
+                  <button
+                    key={character.id}
+                    className="home-person"
+                    onClick={(event) => {
+                      if (character.image && (event.target as HTMLElement).closest("[data-zoom]")) {
+                        setZoom({ src: character.image, alt: character.name || "Person" });
+                        return;
+                      }
+                      openCharacter(character.id);
+                    }}
+                  >
                     {character.image ? (
-                      <img className="home-crest" src={character.image} alt="" />
+                      <img className="home-crest" data-zoom="" src={character.image} alt="" title="See this picture large" />
                     ) : (
                       <span className="home-crest" style={{ "--leather": leatherFor(index * 2 + 1) } as CSSProperties} aria-hidden="true">
                         {initials(character.name)}
@@ -284,8 +297,18 @@ export function HomeView() {
             {lore.length ? (
               <div className="home-lore">
                 {lore.map(({ entry, links }, index) => (
-                  <button key={entry.id} className="home-tile" onClick={() => openLore(entry.id)}>
-                    <span className="home-tile-art">
+                  <button
+                    key={entry.id}
+                    className="home-tile"
+                    onClick={(event) => {
+                      if (entry.image && (event.target as HTMLElement).closest("[data-zoom]")) {
+                        setZoom({ src: entry.image, alt: entry.title || "Lore" });
+                        return;
+                      }
+                      openLore(entry.id);
+                    }}
+                  >
+                    <span className="home-tile-art" data-zoom={entry.image ? "" : undefined}>
                       <LoreArt entry={entry} index={index} />
                     </span>
                     <span className="home-tile-text">
@@ -342,6 +365,7 @@ export function HomeView() {
           </section>
         </>
       ) : null}
+      {zoom ? <Lightbox src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} /> : null}
     </div>
   );
 }

@@ -1,13 +1,11 @@
 import { createSeed } from "../seed";
 import { normalizeCalendar } from "./calendar";
-import { DEFAULT_BOND_KINDS, SCENE_STATUSES, type BondKind, type CalendarMonth, type Character, type Comfort, type LoreEntry, type ManuscriptFont, type Project, type ReaderSkin, type Scene, type SceneStatus, type TrashedScene, type VisionBoard, type VisionKind } from "../types";
+import { DEFAULT_BOND_KINDS, SCENE_STATUSES, type BondKind, type CalendarMonth, type Character, type Comfort, type LoreEntry, type ManuscriptFont, type Project, type ReaderSkin, type Scene, type SceneStatus, type TrashedScene, type VisionBoard, type VisionCard, type VisionKind } from "../types";
 
 const VISION_KINDS: VisionKind[] = ["note", "person", "lore", "thread", "scene", "photo", "music"];
 
-const emptyVision = (): VisionBoard => ({ cards: [], edges: [] });
-
-function normalizeVision(vision: VisionBoard | undefined): VisionBoard {
-  const cards = (vision?.cards ?? []).map((card) => ({
+function normalizeOneBoard(board: Partial<VisionBoard> | undefined, index: number): VisionBoard {
+  const cards = (board?.cards ?? []).map((card) => ({
     ...card,
     kind: VISION_KINDS.includes(card.kind) ? card.kind : "note",
     refId: card.refId ?? "",
@@ -16,7 +14,28 @@ function normalizeVision(vision: VisionBoard | undefined): VisionBoard {
     x: Number.isFinite(card.x) ? card.x : 80,
     y: Number.isFinite(card.y) ? card.y : 80,
   }));
-  return { cards, edges: vision?.edges ?? [] };
+  return {
+    id: board?.id?.trim() || (index === 0 ? "board" : `board-${index}`),
+    name: board?.name?.trim() || (index === 0 ? "Board" : `Board ${index + 1}`),
+    cards,
+    edges: board?.edges ?? [],
+  };
+}
+
+/** Every vision board on a story, including saves from before boards had names. */
+export function listVisionBoards(project: Pick<Project, "vision" | "visionBoards">): VisionBoard[] {
+  const source = project.visionBoards?.length ? project.visionBoards : [project.vision];
+  const seen = new Set<string>();
+  return source.map((board, index) => {
+    const next = normalizeOneBoard(board, index);
+    if (seen.has(next.id)) next.id = `${next.id}-${index}`;
+    seen.add(next.id);
+    return next;
+  });
+}
+
+export function allVisionCards(project: Pick<Project, "vision" | "visionBoards">): VisionCard[] {
+  return listVisionBoards(project).flatMap((board) => board.cards);
 }
 
 const MANUSCRIPT_FONTS: ManuscriptFont[] = ["serif", "sans", "clear"];
@@ -62,7 +81,12 @@ export function normalizeProject(project: Project): Project {
     return { ...bond, kind: match?.id ?? bondKinds[0].id };
   });
   const lore: LoreEntry[] = (project.lore ?? []).map((entry) => ({ ...entry, image: entry.image ?? "" }));
-  const storedVision = normalizeVision(project.vision);
+  let visionBoards = listVisionBoards(project);
+  if (project.id === "lantern-tide" && visionBoards.length === 1 && visionBoards[0].cards.length === 0 && visionBoards[0].edges.length === 0) {
+    visionBoards = [normalizeOneBoard(createSeed().vision, 0)];
+  }
+  const activeVisionId = visionBoards.some((board) => board.id === project.activeVisionId) ? project.activeVisionId : visionBoards[0].id;
+  const vision = visionBoards.find((board) => board.id === activeVisionId) ?? visionBoards[0];
   const trash: TrashedScene[] = (project.trash ?? [])
     .map((entry) => normalizeTrashedScene(entry))
     .filter((entry): entry is TrashedScene => Boolean(entry));
@@ -80,20 +104,18 @@ export function normalizeProject(project: Project): Project {
       day: Math.max(1, Math.trunc(Number(event.day)) || 1),
       year: Number.isFinite(event.year) ? Math.trunc(event.year) : 1,
       undated: event.undated ? true : undefined,
+      characterIds: Array.isArray(event.characterIds) ? event.characterIds : [],
+      loreIds: Array.isArray(event.loreIds) ? event.loreIds : [],
+      image: event.image ?? "",
     })),
     characters,
     lore,
     bondKinds,
     relationships,
     trash,
-    vision:
-      storedVision.cards.length
-        ? storedVision
-        : project.id === "lantern-tide"
-          ? normalizeVision(createSeed().vision)
-          : storedVision.edges.length
-            ? storedVision
-            : emptyVision(),
+    vision,
+    visionBoards,
+    activeVisionId,
   };
 }
 

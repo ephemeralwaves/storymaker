@@ -12,6 +12,10 @@ export function SettingsView() {
   const { comfort } = project;
   const [name, setName] = useState(project.name);
   const [tagline, setTagline] = useState(project.tagline);
+  useEffect(() => {
+    setName(project.name);
+    setTagline(project.tagline);
+  }, [project.name, project.tagline]);
   const [vault, setVault] = useState<VaultStatus>({ folder: null, error: "", savedAt: null });
   const [vaultMessage, setVaultMessage] = useState("");
   const [shelfBusy, setShelfBusy] = useState(false);
@@ -98,6 +102,7 @@ export function SettingsView() {
           <span>Tagline</span>
           <input value={tagline} onChange={(e) => setTagline(e.target.value)} />
         </label>
+        <p className="hint">The title and tagline also sit on the Storybook cover, where you can edit them in place.</p>
         <button className="btn" onClick={() => story.renameProject(name, tagline)}>
           Save title
         </button>

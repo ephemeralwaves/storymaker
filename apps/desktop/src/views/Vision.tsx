@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Board } from "../components/Board";
+import { Lightbox } from "../components/ui";
+import { listVisionBoards } from "../lib/normalize";
 import { useStory } from "../lib/store";
 import { loadTrack, saveTrack, trackId } from "../lib/tracks";
 import { readAudioFile, shrinkImage, uid } from "../lib/util";
@@ -70,10 +72,24 @@ export function VisionView() {
   const [kind, setKind] = useState<VisionKind>("note");
   const [refId, setRefId] = useState("");
   const [importError, setImportError] = useState("");
-  const tracks = useTrackSources(project.vision.cards);
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
+  const dockRef = useRef<HTMLElement>(null);
+  const boards = listVisionBoards(project);
+  const activeBoard = boards.find((board) => board.id === project.activeVisionId) ?? boards[0];
+  const tracks = useTrackSources(activeBoard?.cards ?? []);
   const trackSources = tracks.sources;
-  const card = project.vision.cards.find((item) => item.id === selectedNodeId) ?? null;
-  const edge = project.vision.edges.find((item) => item.id === selectedEdgeId) ?? null;
+  const card = activeBoard?.cards.find((item) => item.id === selectedNodeId) ?? null;
+  const edge = activeBoard?.edges.find((item) => item.id === selectedEdgeId) ?? null;
+
+  useEffect(() => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+  }, [project.activeVisionId]);
+
+  useEffect(() => {
+    if (!selectedNodeId && !selectedEdgeId) return;
+    dockRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selectedNodeId, selectedEdgeId]);
 
   const describe = (item: VisionCard) => {
     if (item.kind === "photo") {
@@ -92,7 +108,7 @@ export function VisionView() {
     }
     if (item.kind === "thread") {
       const event = project.events.find((entry) => entry.id === item.refId);
-      return { title: event?.title ?? "Missing thread", subtitle: "Thread", body: item.note || event?.summary || "", image: "", audio: "", openable: true };
+      return { title: event?.title ?? "Missing thread", subtitle: "Thread", body: item.note || event?.summary || "", image: event?.image ?? "", audio: "", openable: true };
     }
     if (item.kind === "scene") {
       const scene = project.scenes.find((entry) => entry.id === item.refId);
@@ -118,8 +134,8 @@ export function VisionView() {
     story.addVisionCard({
       kind,
       refId: linked,
-      x: 80 + (project.vision.cards.length % 4) * 240,
-      y: 80 + Math.floor(project.vision.cards.length / 4) * 160,
+      x: 80 + ((activeBoard?.cards.length ?? 0) % 4) * 240,
+      y: 80 + Math.floor((activeBoard?.cards.length ?? 0) / 4) * 160,
       note: kind === "note" ? "A loose thought." : "",
       media: "",
     });
@@ -129,8 +145,8 @@ export function VisionView() {
     story.addVisionCard({
       kind: kindName,
       refId: "",
-      x: 80 + (project.vision.cards.length % 4) * 240,
-      y: 80 + Math.floor(project.vision.cards.length / 4) * 160,
+      x: 80 + ((activeBoard?.cards.length ?? 0) % 4) * 240,
+      y: 80 + Math.floor((activeBoard?.cards.length ?? 0) / 4) * 160,
       note: name.replace(/\.[^.]+$/, ""),
       media,
     });
@@ -138,7 +154,7 @@ export function VisionView() {
   };
 
   const openCard = (id: string) => {
-    const item = project.vision.cards.find((cardItem) => cardItem.id === id);
+    const item = activeBoard?.cards.find((cardItem) => cardItem.id === id);
     if (!item) return;
     if (item.kind === "person") {
       story.selectCharacter(item.refId);
@@ -153,8 +169,53 @@ export function VisionView() {
     }
   };
 
+  const shown = card ? describe(card) : null;
+  const dockOpen = Boolean(card || edge);
+
   return (
-    <div className="stack">
+    <div className={dockOpen ? "vision-room has-dock" : "vision-room"}>
+      <section className="card stack vision-boards">
+        <div className="row wrap">
+          {boards.map((board) => (
+            <button
+              key={board.id}
+              type="button"
+              className={board.id === activeBoard?.id ? "chip pick on" : "chip pick"}
+              aria-pressed={board.id === activeBoard?.id}
+              onClick={() => story.selectVisionBoard(board.id)}
+            >
+              {board.name || "Board"}
+            </button>
+          ))}
+          <button type="button" className="btn" onClick={story.addVisionBoard}>
+            New board
+          </button>
+        </div>
+        {activeBoard ? (
+          <div className="row wrap">
+            <label className="field vision-board-name">
+              <span>Board name</span>
+              <input
+                aria-label="Board name"
+                value={activeBoard.name}
+                onChange={(event) => story.renameVisionBoard(activeBoard.id, event.target.value)}
+              />
+            </label>
+            {boards.length > 1 ? (
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => {
+                  if (confirm(`Remove the board “${activeBoard.name || "Board"}”? Cards on it go with it.`)) story.deleteVisionBoard(activeBoard.id);
+                }}
+              >
+                Remove board
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        <p className="hint">Each board is its own canvas. One story can keep a board for every era, faction map, or pile of notes.</p>
+      </section>
       <section className="card row wrap">
         <select
           value={kind}
@@ -223,60 +284,73 @@ export function VisionView() {
         </label>
         {importError ? <p className="muted">{importError}</p> : null}
       </section>
-      <Board
-        nodes={project.vision.cards.map((item) => ({ id: item.id, x: item.x, y: item.y, ...describe(item) }))}
-        edges={project.vision.edges}
-        selectedNodeId={selectedNodeId}
-        selectedEdgeId={selectedEdgeId}
-        onSelectNode={(id) => {
-          setSelectedNodeId(id);
-          if (id) setSelectedEdgeId(null);
-        }}
-        onSelectEdge={(id) => {
-          setSelectedEdgeId(id);
-          if (id) setSelectedNodeId(null);
-        }}
-        onMove={story.moveVisionCard}
-        onConnect={story.addVisionEdge}
-        onOpenNode={openCard}
-      />
-      {card ? (
-        <section className="card stack">
-          <div className="row spread">
-            <h3>{describe(card).title}</h3>
-            <button className="text-btn" onClick={() => story.deleteVisionCard(card.id)}>
-              Remove card
-            </button>
-          </div>
-          {card.kind === "photo" && card.media ? <img className="portrait" src={card.media} alt="" /> : null}
-          {card.kind === "music" && trackSources[card.id] ? <audio controls src={trackSources[card.id]} /> : null}
-          {card.kind === "music" && tracks.ready && card.media && !trackSources[card.id] ? (
-            <p className="muted">This track is not on this machine.</p>
-          ) : null}
-          <label className="field">
-            <span>{card.kind === "photo" || card.kind === "music" ? "Title" : "Note on this card"}</span>
-            <textarea rows={3} value={card.note} onChange={(event) => story.updateVisionCard(card.id, { note: event.target.value })} />
-          </label>
-          {card.kind === "person" || card.kind === "lore" || card.kind === "thread" || card.kind === "scene" ? (
-            <button className="btn" onClick={() => openCard(card.id)}>
-              Open the linked page
-            </button>
-          ) : null}
-        </section>
-      ) : null}
-      {edge ? (
-        <section className="card row">
-          <input
-            value={edge.label}
-            aria-label="Link label"
-            placeholder="Label this link"
-            onChange={(event) => story.updateVisionEdge({ ...edge, label: event.target.value })}
-          />
-          <button className="text-btn" onClick={() => story.deleteVisionEdge(edge.id)}>
-            Remove link
-          </button>
-        </section>
-      ) : null}
+      <div className="vision-stage">
+        <Board
+          key={activeBoard?.id ?? "board"}
+          nodes={(activeBoard?.cards ?? []).map((item) => ({ id: item.id, x: item.x, y: item.y, ...describe(item) }))}
+          edges={activeBoard?.edges ?? []}
+          selectedNodeId={selectedNodeId}
+          selectedEdgeId={selectedEdgeId}
+          onSelectNode={(id) => {
+            setSelectedNodeId(id);
+            if (id) setSelectedEdgeId(null);
+          }}
+          onSelectEdge={(id) => {
+            setSelectedEdgeId(id);
+            if (id) setSelectedNodeId(null);
+          }}
+          onMove={story.moveVisionCard}
+          onConnect={story.addVisionEdge}
+          onOpenNode={openCard}
+          onViewImage={(src, alt) => setZoom({ src, alt })}
+        />
+        {dockOpen ? (
+          <aside className="vision-dock card stack" ref={dockRef}>
+            {card && shown ? (
+              <>
+                <div className="row spread">
+                  <h3>{shown.title}</h3>
+                  <button className="text-btn" onClick={() => story.deleteVisionCard(card.id)}>
+                    Remove card
+                  </button>
+                </div>
+                {shown.image ? (
+                  <button type="button" className="portrait-btn" aria-label={`See ${shown.title} larger`} onClick={() => setZoom({ src: shown.image, alt: shown.title })}>
+                    <img className="portrait" src={shown.image} alt="" />
+                  </button>
+                ) : null}
+                {card.kind === "music" && trackSources[card.id] ? <audio controls src={trackSources[card.id]} /> : null}
+                {card.kind === "music" && tracks.ready && card.media && !trackSources[card.id] ? (
+                  <p className="muted">This track is not on this machine.</p>
+                ) : null}
+                <label className="field">
+                  <span>{card.kind === "photo" || card.kind === "music" ? "Title" : "Note on this card"}</span>
+                  <textarea rows={3} value={card.note} onChange={(event) => story.updateVisionCard(card.id, { note: event.target.value })} />
+                </label>
+                {card.kind === "person" || card.kind === "lore" || card.kind === "thread" || card.kind === "scene" ? (
+                  <button className="btn" onClick={() => openCard(card.id)}>
+                    Open the linked page
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {edge ? (
+              <div className="stack">
+                <input
+                  value={edge.label}
+                  aria-label="Link label"
+                  placeholder="Label this link"
+                  onChange={(event) => story.updateVisionEdge({ ...edge, label: event.target.value })}
+                />
+                <button className="text-btn" onClick={() => story.deleteVisionEdge(edge.id)}>
+                  Remove link
+                </button>
+              </div>
+            ) : null}
+          </aside>
+        ) : null}
+      </div>
+      {zoom ? <Lightbox src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} /> : null}
     </div>
   );
 }

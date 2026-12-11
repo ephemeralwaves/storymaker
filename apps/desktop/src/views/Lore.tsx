@@ -23,6 +23,7 @@ export function LoreView() {
         {story.project.categories.map((category) => (
           <div key={category} className="group">
             <p className="eyebrow">{category}</p>
+            {category === "Houses" ? <p className="hint">A house is a group that shares a name: a family, a faction, a nation, or an order.</p> : null}
             {story.project.lore
               .filter((entry) => entry.category === category)
               .map((entry) => (
@@ -58,7 +59,7 @@ export function LoreView() {
               </select>
             </Field>
           </div>
-          <PictureField image={selected.image} onChange={(image) => update({ image })} />
+          <PictureField image={selected.image} alt={selected.title || "Lore"} onChange={(image) => update({ image })} />
           <Field label="Summary">
             <input value={selected.summary} onChange={(e) => update({ summary: e.target.value })} />
           </Field>

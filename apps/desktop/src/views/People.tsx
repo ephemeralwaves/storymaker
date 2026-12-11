@@ -71,7 +71,7 @@ export function PeopleView() {
               <input value={selected.status} onChange={(e) => update({ status: e.target.value })} />
             </Field>
           </div>
-          <PictureField image={selected.image} onChange={(image) => update({ image })} />
+          <PictureField image={selected.image} alt={selected.name || "Person"} onChange={(image) => update({ image })} />
           <Field label="Personality">
             <input value={selected.personality} onChange={(e) => update({ personality: e.target.value })} />
           </Field>

@@ -1,10 +1,12 @@
-import { Field } from "../components/ui";
+import { useState } from "react";
+import { Field, GlanceFilter, PictureField, glanceHit, linkSummary } from "../components/ui";
 import { eventDate, reckonProject } from "../lib/calendar";
 import { useStory } from "../lib/store";
 import type { ThreadEvent } from "../types";
 
 export function ThreadsView() {
   const story = useStory();
+  const [glance, setGlance] = useState("");
   const event =
     story.project.events.find((item) => item.id === story.selectedEventId) ?? story.project.events[0];
 
@@ -31,12 +33,31 @@ export function ThreadsView() {
         >
           Add an event
         </button>
-        {sorted.map((item) => (
-          <button key={item.id} className={item.id === event?.id ? "list-item on" : "list-item"} onClick={() => story.selectEvent(item.id)}>
-            <strong>{item.title}</strong>
-            <span>{item.undated ? "No date yet" : reckoner.formatDate(eventDate(item), "short-era")}</span>
-          </button>
-        ))}
+        <GlanceFilter
+          noun="threads"
+          characters={story.project.characters}
+          lore={story.project.lore}
+          value={glance}
+          onChange={setGlance}
+        />
+        {sorted.map((item) => {
+          const hit = glanceHit(glance, item.characterIds, item.loreIds ?? []);
+          const names = linkSummary([
+            ...item.characterIds.map((id) => story.project.characters.find((character) => character.id === id)?.name || ""),
+            ...(item.loreIds ?? []).map((id) => story.project.lore.find((entry) => entry.id === id)?.title || ""),
+          ]);
+          return (
+            <button
+              key={item.id}
+              className={[item.id === event?.id ? "list-item on" : "list-item", glance && hit ? "glance-hit" : "", glance && !hit ? "glance-miss" : ""].filter(Boolean).join(" ")}
+              onClick={() => story.selectEvent(item.id)}
+            >
+              <strong>{item.title}</strong>
+              <span>{item.undated ? "No date yet" : reckoner.formatDate(eventDate(item), "short-era")}</span>
+              <span className="list-links">{names}</span>
+            </button>
+          );
+        })}
       </aside>
       {event ? (
         <section className="editor card">
@@ -102,27 +123,53 @@ export function ThreadsView() {
           <Field label="What happened">
             <textarea rows={5} value={event.summary} onChange={(e) => update({ summary: e.target.value })} />
           </Field>
-          <p className="eyebrow">Who was there</p>
-          <div className="chip-row">
-            {story.project.characters.map((character) => {
-              const on = event.characterIds.includes(character.id);
-              return (
-                <button
-                  key={character.id}
-                  className={on ? "chip on" : "chip"}
-                  onClick={() =>
-                    update({
-                      characterIds: on
-                        ? event.characterIds.filter((id) => id !== character.id)
-                        : [...event.characterIds, character.id],
-                    })
-                  }
-                >
-                  {character.name}
-                </button>
-              );
-            })}
-          </div>
+          <PictureField image={event.image ?? ""} alt={event.title || "Thread"} onChange={(image) => update({ image })} />
+          <Field label="Who was there" hint="People tied to this event. The list is a note for you, and Lumen can read it when you ask about the story.">
+            <div className="chip-row">
+              {story.project.characters.map((character) => {
+                const on = event.characterIds.includes(character.id);
+                return (
+                  <button
+                    key={character.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? "chip pick on" : "chip pick"}
+                    onClick={() =>
+                      update({
+                        characterIds: on
+                          ? event.characterIds.filter((id) => id !== character.id)
+                          : [...event.characterIds, character.id],
+                      })
+                    }
+                  >
+                    {character.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label="Lore in this event" hint="Places, objects, houses, and other notes this event touches. Same idea as the people: a note for you, and context for Lumen.">
+            <div className="chip-row">
+              {story.project.lore.map((entry) => {
+                const on = (event.loreIds ?? []).includes(entry.id);
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? "chip pick on" : "chip pick"}
+                    onClick={() =>
+                      update({
+                        loreIds: on ? (event.loreIds ?? []).filter((id) => id !== entry.id) : [...(event.loreIds ?? []), entry.id],
+                      })
+                    }
+                  >
+                    {entry.title}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
         </section>
       ) : (
         <section className="card">The thread is empty. Add the first event.</section>

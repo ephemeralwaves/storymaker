@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { shrinkImage } from "../lib/util";
 
 export function Lumen({ size = 72, lit = true }: { size?: number; lit?: boolean }) {
@@ -18,20 +18,46 @@ export function Lumen({ size = 72, lit = true }: { size?: number; lit?: boolean 
   );
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="field">
       <span>{label}</span>
+      {hint ? <p className="hint">{hint}</p> : null}
       {children}
     </div>
   );
 }
 
-export function PictureField({ image, onChange }: { image: string; onChange: (image: string) => void }) {
+export function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
-    <Field label="Picture">
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
+      <button type="button" className="btn lightbox-close" onClick={onClose}>
+        Close
+      </button>
+      <img src={src} alt={alt} onClick={(event) => event.stopPropagation()} />
+    </div>
+  );
+}
+
+export function PictureField({ image, onChange, alt = "Picture" }: { image: string; onChange: (image: string) => void; alt?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Field label="Picture" hint={image ? "Click the picture to see it large." : undefined}>
       <div className="portrait-row">
-        {image ? <img className="portrait" src={image} alt="" /> : <p className="muted">No picture yet. It appears on the vision board when this page is pinned.</p>}
+        {image ? (
+          <button type="button" className="portrait-btn" aria-label={`See ${alt} larger`} onClick={() => setOpen(true)}>
+            <img className="portrait" src={image} alt="" />
+          </button>
+        ) : (
+          <p className="muted">No picture yet. It appears on the vision board when this page is pinned.</p>
+        )}
         <div className="row">
           <label className="btn">
             {image ? "Replace picture" : "Add a picture"}
@@ -54,7 +80,66 @@ export function PictureField({ image, onChange }: { image: string; onChange: (im
           ) : null}
         </div>
       </div>
+      {open && image ? <Lightbox src={image} alt={alt} onClose={() => setOpen(false)} /> : null}
     </Field>
+  );
+}
+
+export function glanceHit(glance: string, characterIds: string[], loreIds: string[]): boolean {
+  if (!glance) return true;
+  const split = glance.indexOf(":");
+  if (split < 0) return true;
+  const kind = glance.slice(0, split);
+  const id = glance.slice(split + 1);
+  return kind === "lore" ? loreIds.includes(id) : characterIds.includes(id);
+}
+
+export function linkSummary(names: string[]): string {
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  if (!clean.length) return "Nothing linked";
+  if (clean.length <= 2) return clean.join(", ");
+  return `${clean.slice(0, 2).join(", ")} +${clean.length - 2}`;
+}
+
+export function GlanceFilter({
+  noun,
+  characters,
+  lore,
+  value,
+  onChange,
+}: {
+  noun: string;
+  characters: { id: string; name: string }[];
+  lore: { id: string; title: string }[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="field glance-filter">
+      <span>Who appears</span>
+      <select aria-label={`Mark ${noun} that include a person or lore note`} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">All of them</option>
+        {characters.length ? (
+          <optgroup label="People">
+            {characters.map((character) => (
+              <option key={character.id} value={`person:${character.id}`}>
+                {character.name || "Unnamed"}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+        {lore.length ? (
+          <optgroup label="Lore">
+            {lore.map((entry) => (
+              <option key={entry.id} value={`lore:${entry.id}`}>
+                {entry.title || "Untitled"}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+      </select>
+      <p className="hint">Pick a person or a lore note to mark the {noun} that include them.</p>
+    </label>
   );
 }
 

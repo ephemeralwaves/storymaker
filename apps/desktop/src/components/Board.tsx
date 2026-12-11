@@ -49,6 +49,7 @@ export function Board({
   onSelectNode,
   onSelectEdge,
   onOpenNode,
+  onViewImage,
 }: {
   nodes: BoardNode[];
   edges: BoardEdge[];
@@ -59,6 +60,7 @@ export function Board({
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
   onOpenNode?: (id: string) => void;
+  onViewImage?: (src: string, alt: string) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
@@ -326,7 +328,21 @@ export function Board({
                 ) : null}
               </header>
               <em>{node.subtitle}</em>
-              {node.image ? <img className="card-photo" src={node.image} alt="" draggable={false} /> : null}
+              {node.image ? (
+                onViewImage ? (
+                  <button
+                    type="button"
+                    className="card-photo-btn"
+                    aria-label={`See ${node.title} larger`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => onViewImage(node.image || "", node.title)}
+                  >
+                    <img className="card-photo" src={node.image} alt="" draggable={false} />
+                  </button>
+                ) : (
+                  <img className="card-photo" src={node.image} alt="" draggable={false} />
+                )
+              ) : null}
               {node.body ? <p>{node.body}</p> : null}
               {node.audio ? <audio controls src={node.audio} onPointerDown={(event) => event.stopPropagation()} /> : null}
               <button

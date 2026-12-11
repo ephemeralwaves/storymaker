@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Board } from "../components/Board";
+import { Lightbox } from "../components/ui";
 import { useStory } from "../lib/store";
 import type { Relationship } from "../types";
 
@@ -7,6 +8,7 @@ export function BondsView() {
   const story = useStory();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   const people = story.project.characters;
   const edge = story.project.relationships.find((item) => item.id === selectedEdgeId) ?? null;
 
@@ -64,6 +66,7 @@ export function BondsView() {
           story.selectCharacter(id);
           story.setView("people");
         }}
+        onViewImage={(src, alt) => setZoom({ src, alt })}
       />
       {edge ? (
         <section className="card bond-row">
@@ -129,6 +132,7 @@ export function BondsView() {
           </div>
         </div>
       </details>
+      {zoom ? <Lightbox src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} /> : null}
     </div>
   );
 }
