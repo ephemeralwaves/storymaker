@@ -88,6 +88,8 @@ interface StoryApi {
   addScene: (chapterId: string) => void;
   moveChapter: (id: string, delta: -1 | 1) => void;
   moveScene: (id: string, delta: -1 | 1) => void;
+  placeChapter: (id: string, index: number) => void;
+  placeScene: (id: string, chapterId: string, index: number) => void;
   setAsideScene: (id: string) => void;
   recoverScene: (id: string) => void;
   discardTrashedScene: (id: string) => void;
@@ -648,6 +650,36 @@ export function StoryProvider({ children }: { children: ReactNode }) {
         return {
           ...current,
           scenes: current.scenes.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)),
+        };
+      }),
+    placeChapter: (id, index) =>
+      patchProject((current) => {
+        const chapters = [...current.chapters].sort((a, b) => a.order - b.order);
+        const from = chapters.findIndex((chapter) => chapter.id === id);
+        if (from < 0) return current;
+        const [moved] = chapters.splice(from, 1);
+        chapters.splice(Math.max(0, Math.min(index, chapters.length)), 0, moved);
+        return { ...current, chapters: chapters.map((chapter, order) => ({ ...chapter, order })) };
+      }),
+    placeScene: (id, chapterId, index) =>
+      patchProject((current) => {
+        const scene = current.scenes.find((item) => item.id === id);
+        if (!scene) return current;
+        const moving = { ...scene, chapterId };
+        const rest = current.scenes.filter((item) => item.id !== id);
+        const target = rest.filter((item) => item.chapterId === chapterId).sort((a, b) => a.order - b.order);
+        const to = Math.max(0, Math.min(index, target.length));
+        target.splice(to, 0, moving);
+        const order = new Map(target.map((item, place) => [item.id, place]));
+        if (scene.chapterId !== chapterId) {
+          rest
+            .filter((item) => item.chapterId === scene.chapterId)
+            .sort((a, b) => a.order - b.order)
+            .forEach((item, place) => order.set(item.id, place));
+        }
+        return {
+          ...current,
+          scenes: rest.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)).concat({ ...moving, order: order.get(id) ?? to }),
         };
       }),
     setAsideScene: (id) => {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import { DeskCompanion } from "../components/DeskCompanion";
 import { ManuscriptEditor } from "../components/ManuscriptEditor";
 import { Field, GlanceFilter, glanceHit, linkSummary } from "../components/ui";
@@ -15,7 +15,92 @@ export function HearthView() {
   const trash = story.project.trash ?? [];
   const [trashOpen, setTrashOpen] = useState(false);
   const [glance, setGlance] = useState("");
+  type DropSpot = { id: string; kind: "chapter" | "scene"; place: "before" | "after" };
+  const [drag, setDrag] = useState<{ kind: "chapter" | "scene"; id: string } | null>(null);
+  const [over, setOver] = useState<DropSpot | null>(null);
+  const dragRef = useRef(drag);
+  const overRef = useRef(over);
   const chapters = story.project.chapters.slice().sort((a, b) => a.order - b.order);
+
+  const rememberOver = (spot: typeof over) => {
+    const same = overRef.current?.id === spot?.id && overRef.current?.kind === spot?.kind && overRef.current?.place === spot?.place;
+    overRef.current = spot;
+    if (!same) setOver(spot);
+  };
+
+  const spotAt = (x: number, y: number): DropSpot | null => {
+    const current = dragRef.current;
+    const hit = document.elementFromPoint(x, y);
+    if (!current || !hit) return null;
+    if (current.kind === "chapter") {
+      const block = hit.closest<HTMLElement>("[data-chapter-block]");
+      const id = block?.dataset.chapterBlock;
+      if (!block || !id) return null;
+      const rect = block.getBoundingClientRect();
+      const place = y < rect.top + rect.height / 2 ? "before" : "after";
+      return { id, kind: "chapter" as const, place };
+    }
+    const row = hit.closest<HTMLElement>("[data-binder-id]");
+    const id = row?.dataset.binderId;
+    const kind = row?.dataset.binderKind === "chapter" ? "chapter" : row?.dataset.binderKind === "scene" ? "scene" : null;
+    if (!row || !id || !kind) return null;
+    const rect = row.getBoundingClientRect();
+    const place = y < rect.top + rect.height / 2 ? "before" : "after";
+    return { id, kind, place };
+  };
+
+  const finishDrag = () => {
+    const current = dragRef.current;
+    const spot = overRef.current;
+    dragRef.current = null;
+    overRef.current = null;
+    setDrag(null);
+    setOver(null);
+    if (!current || !spot || spot.id === current.id) return;
+    if (current.kind === "chapter") {
+      const from = chapters.findIndex((chapter) => chapter.id === current.id);
+      let to = chapters.findIndex((chapter) => chapter.id === spot.id);
+      if (from < 0 || to < 0) return;
+      if (spot.place === "after") to += 1;
+      if (from < to) to -= 1;
+      if (to !== from) story.placeChapter(current.id, to);
+      return;
+    }
+    if (spot.kind === "chapter") {
+      const count = story.project.scenes.filter((item) => item.chapterId === spot.id).length;
+      story.placeScene(current.id, spot.id, spot.place === "after" ? count : 0);
+      return;
+    }
+    const target = story.project.scenes.find((item) => item.id === spot.id);
+    if (!target) return;
+    const siblings = story.project.scenes.filter((item) => item.chapterId === target.chapterId).sort((a, b) => a.order - b.order);
+    const from = siblings.findIndex((item) => item.id === current.id);
+    let to = siblings.findIndex((item) => item.id === spot.id);
+    if (spot.place === "after") to += 1;
+    if (from >= 0 && from < to) to -= 1;
+    story.placeScene(current.id, target.chapterId, to);
+  };
+
+  const onGripDown = (event: PointerEvent<HTMLButtonElement>, kind: "chapter" | "scene", id: string) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const next = { kind, id };
+    dragRef.current = next;
+    setDrag(next);
+  };
+
+  const onGripMove = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!dragRef.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    rememberOver(spotAt(event.clientX, event.clientY));
+  };
+
+  const onGripUp = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!dragRef.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    rememberOver(spotAt(event.clientX, event.clientY));
+    finishDrag();
+  };
 
   const update = (patch: Partial<Scene>) => {
     if (!scene) return;
@@ -35,60 +120,105 @@ export function HearthView() {
           value={glance}
           onChange={setGlance}
         />
-        {chapters.map((chapter, index) => {
+        {chapters.map((chapter) => {
           const scenes = story.project.scenes.filter((item) => item.chapterId === chapter.id).sort((a, b) => a.order - b.order);
+          const chapterOpen = scenes.some((item) => item.id === scene?.id);
           return (
-            <div key={chapter.id} className="group">
-              <div className="binder-head">
+            <div
+              key={chapter.id}
+              data-chapter-block={chapter.id}
+              className={[
+                "group",
+                "binder-chapter",
+                chapterOpen ? "has-open" : "",
+                drag?.kind === "chapter" && drag.id === chapter.id ? "is-dragging" : "",
+                over && drag?.kind === "chapter" && over.id === chapter.id ? `drop-${over.place}` : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <div className={["binder-head", over && drag?.kind === "scene" && over.kind === "chapter" && over.id === chapter.id ? `drop-${over.place}` : ""].filter(Boolean).join(" ")} data-binder-id={chapter.id} data-binder-kind="chapter">
+                <button
+                  type="button"
+                  className="binder-grip"
+                  aria-label={`Reorder ${chapter.title}. Alt and the arrow keys move it.`}
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  onPointerDown={(event) => onGripDown(event, "chapter", chapter.id)}
+                  onPointerMove={onGripMove}
+                  onPointerUp={onGripUp}
+                  onPointerCancel={onGripUp}
+                  onKeyDown={(event) => {
+                    if (!event.altKey) return;
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      story.moveChapter(chapter.id, -1);
+                    }
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      story.moveChapter(chapter.id, 1);
+                    }
+                  }}
+                >
+                  <Grip />
+                </button>
                 <p className="eyebrow">{chapter.title}</p>
-                <div className="nudge row">
-                  <button type="button" aria-label={`Move ${chapter.title} earlier`} disabled={index === 0} onClick={() => story.moveChapter(chapter.id, -1)}>
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Move ${chapter.title} later`}
-                    disabled={index === chapters.length - 1}
-                    onClick={() => story.moveChapter(chapter.id, 1)}
-                  >
-                    ↓
-                  </button>
-                  <button type="button" className="text-btn" onClick={() => story.addScene(chapter.id)}>
-                    + scene
-                  </button>
-                </div>
+                <button type="button" className="text-btn" onClick={() => story.addScene(chapter.id)}>
+                  + scene
+                </button>
               </div>
-              {scenes.map((item, sceneIndex) => {
+              {scenes.map((item) => {
                 const hit = glanceHit(glance, item.characterIds, item.loreIds);
-                const names = linkSummary([
+                const linked = [
                   ...item.characterIds.map((id) => story.project.characters.find((character) => character.id === id)?.name || ""),
                   ...item.loreIds.map((id) => story.project.lore.find((entry) => entry.id === id)?.title || ""),
-                ]);
+                ].filter(Boolean);
+                const selected = item.id === scene?.id;
                 return (
-                  <div key={item.id} className={["list-row", glance && hit ? "glance-hit" : "", glance && !hit ? "glance-miss" : ""].filter(Boolean).join(" ")}>
+                  <div
+                    key={item.id}
+                    data-binder-id={item.id}
+                    data-binder-kind="scene"
+                    className={[
+                      "binder-row",
+                      selected ? "is-open" : "",
+                      drag?.kind === "scene" && drag.id === item.id ? "is-dragging" : "",
+                      over && drag?.kind === "scene" && over.kind === "scene" && over.id === item.id ? `drop-${over.place}` : "",
+                      glance && hit ? "glance-hit" : "",
+                      glance && !hit ? "glance-miss" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
                     <button
-                      className={item.id === scene?.id ? "list-item on" : "list-item"}
-                      onClick={() => story.selectScene(item.id)}
+                      type="button"
+                      className="binder-grip"
+                      aria-label={`Reorder ${item.title}. Alt and the arrow keys move it.`}
+                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                      onPointerDown={(event) => onGripDown(event, "scene", item.id)}
+                      onPointerMove={onGripMove}
+                      onPointerUp={onGripUp}
+                      onPointerCancel={onGripUp}
+                      onKeyDown={(event) => {
+                        if (!event.altKey) return;
+                        if (event.key === "ArrowUp") {
+                          event.preventDefault();
+                          story.moveScene(item.id, -1);
+                        }
+                        if (event.key === "ArrowDown") {
+                          event.preventDefault();
+                          story.moveScene(item.id, 1);
+                        }
+                      }}
                     >
+                      <Grip />
+                    </button>
+                    <button type="button" className={selected ? "list-item on" : "list-item"} onClick={() => story.selectScene(item.id)}>
                       <strong>{item.title}</strong>
                       <span>
                         {item.status} · {countWords(item.body)} words
                       </span>
-                      <span className="list-links">{names}</span>
+                      {linked.length ? <span className="list-links">{linkSummary(linked)}</span> : null}
                     </button>
-                    <div className="nudge">
-                      <button type="button" aria-label={`Move ${item.title} up`} disabled={sceneIndex === 0} onClick={() => story.moveScene(item.id, -1)}>
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${item.title} down`}
-                        disabled={sceneIndex === scenes.length - 1}
-                        onClick={() => story.moveScene(item.id, 1)}
-                      >
-                        ↓
-                      </button>
-                    </div>
                   </div>
                 );
               })}
@@ -289,5 +419,18 @@ export function HearthView() {
         <section className="card">Add a scene when you are ready.</section>
       )}
     </div>
+  );
+}
+
+function Grip() {
+  return (
+    <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
+      <circle cx="2.5" cy="3" r="1.2" />
+      <circle cx="7.5" cy="3" r="1.2" />
+      <circle cx="2.5" cy="8" r="1.2" />
+      <circle cx="7.5" cy="8" r="1.2" />
+      <circle cx="2.5" cy="13" r="1.2" />
+      <circle cx="7.5" cy="13" r="1.2" />
+    </svg>
   );
 }
