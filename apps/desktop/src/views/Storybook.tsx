@@ -23,6 +23,55 @@ const SKINS: { id: ReaderSkin; label: string }[] = [
   { id: "glow", label: "Glow" },
 ];
 
+function BookField({
+  className,
+  label,
+  value,
+  placeholder,
+  onChange,
+}: {
+  className: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    const frame = requestAnimationFrame(fit);
+    const parent = el.parentElement;
+    const observer = new ResizeObserver(fit);
+    if (parent) observer.observe(parent);
+    document.fonts?.ready.then(fit);
+    document.fonts?.addEventListener("loadingdone", fit);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", fit);
+    };
+  }, [value, className]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      className={className}
+      aria-label={label}
+      placeholder={placeholder}
+      value={value}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
 function Emblem({ size = 40 }: { size?: number }) {
   return (
     <svg className="sb-emblem" width={size} height={size * 1.3} viewBox="0 0 40 52" aria-hidden="true">
@@ -102,26 +151,20 @@ function BlockView({
     return (
       <div className="sb-center">
         <div className="sb-ink" style={{ "--d": "0ms" } as CSSProperties}><Emblem size={42} /></div>
-        <input
+        <BookField
           className="sb-display sb-ink sb-inline-edit"
-          style={{ "--d": `${INK_STEP}ms` } as CSSProperties}
-          aria-label="Story title"
+          label="Story title"
           placeholder="Untitled story"
           value={block.text}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-          onChange={(event) => onRename(event.target.value, block.tagline)}
+          onChange={(name) => onRename(name, block.tagline)}
         />
         <div className="sb-ink" style={{ "--d": `${INK_STEP * 2}ms` } as CSSProperties}><Rule /></div>
-        <input
+        <BookField
           className="sb-sub sb-ink sb-inline-edit"
-          style={{ "--d": `${INK_STEP * 3}ms` } as CSSProperties}
-          aria-label="Tagline"
+          label="Tagline"
           placeholder="Tagline"
           value={block.tagline}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-          onChange={(event) => onRename(block.text, event.target.value)}
+          onChange={(tagline) => onRename(block.text, tagline)}
         />
         {block.era ? <p className="sb-num sb-ink" style={{ "--d": `${INK_STEP * 4}ms` } as CSSProperties}>{block.era}</p> : null}
       </div>
@@ -561,7 +604,7 @@ export function StorybookView() {
             <div
               className="sb-cover"
               onClick={(event) => {
-                if ((event.target as HTMLElement).closest("input")) return;
+                if ((event.target as HTMLElement).closest("input, textarea")) return;
                 openBook();
               }}
               onAnimationEnd={(event) => {
@@ -582,24 +625,20 @@ export function StorybookView() {
                     <span className="sb-jewel sapph r" />
                     <div className="sb-cover-title">
                       <span className="sb-cover-emblem"><Emblem size={46} /></span>
-                      <input
+                      <BookField
                         className="sb-cover-name"
-                        aria-label="Story title"
+                        label="Story title"
                         placeholder="Untitled story"
                         value={project.name}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={(event) => story.renameProject(event.target.value, project.tagline)}
+                        onChange={(name) => story.renameProject(name, project.tagline)}
                       />
                       <span className="sb-cover-rule"><Rule /></span>
-                      <input
+                      <BookField
                         className="sb-cover-tag"
-                        aria-label="Tagline"
+                        label="Tagline"
                         placeholder="A line under the title"
                         value={project.tagline}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={(event) => story.renameProject(project.name, event.target.value)}
+                        onChange={(tagline) => story.renameProject(project.name, tagline)}
                       />
                       <p className="sb-cover-edit-hint">Edit the title and the line under it here. Click the cover to open the book.</p>
                     </div>
